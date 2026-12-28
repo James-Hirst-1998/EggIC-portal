@@ -124,11 +124,22 @@ vit_h proposes masks, a keep head keeps whole egg cases). When it finds two or m
 cleanly, each is cropped and named on its own; more than eight (`MAX_CASES` in
 `modal/app.py`) is `too_many` and none is named; otherwise the whole photo is named as one
 case, outlined if the segmenter found exactly one. When the segmenter is `unsure` of the
-count, that case is never `confident`, however high it scores. `"segment": false` skips it. The
-head and the crop fill are copied, so a retrain in EggIC changes nothing until recopied:
+count, that case is never `confident`, however high it scores. `"segment": false` skips it.
+
+With one to eight cases kept, a trust score (`multispecies/trust.py`: 0 to 1, from 17
+measurements of the photo's masks) decides: 0.900 or more is `ok`, under it `unsure`. Of 997
+labelled photos, 592 have eight cases or fewer: it answers 490 of those, and 14 of all its 491
+answers (2.9%) have a wrong count or outline. The rule before it answered 524, with 40 of 533
+(7.5%) wrong. Those photos were picked to be busy and the rule was designed after seeing the
+errors, so they are not the public's rates (EggIC log AK, AL).
+
+The head, its trust file and the crop fill are copied, so a retrain in EggIC changes nothing
+until recopied. The trust file fits one head only, and the container refuses to start on a
+mismatch, so replace the two together:
 
 ```bash
 modal volume put eggic-models keep_head_ac.npz segment/keep_head.npz
+modal volume put eggic-models trust_ak.npz segment/trust.npz
 modal volume put eggic-models meta.json segment/meta.json   # {"fill_target": 0.7011}
 ```
 
