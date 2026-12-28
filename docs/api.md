@@ -215,10 +215,20 @@ console.log(answer.outcome, answer.species);
 
 **Supabase `pg_net`**
 
+Store the key once in Supabase Vault, so it is never written into a trigger or a migration:
+
+```sql
+select vault.create_secret('<your key>', 'egg_case_api_key');
+```
+
+Then send each photo:
+
 ```sql
 select net.http_post(
   url := 'https://james-hirst-1998--eggic-api.modal.run/v1/identify',
-  headers := jsonb_build_object('Content-Type', 'application/json', 'X-API-Key', '<your key>'),
+  headers := jsonb_build_object(
+    'Content-Type', 'application/json',
+    'X-API-Key', (select decrypted_secret from vault.decrypted_secrets where name = 'egg_case_api_key')),
   body := jsonb_build_object(
     'file_id', 12345,
     'sighting_id', '125117',
@@ -228,6 +238,7 @@ select net.http_post(
 );
 ```
 
-Set `timeout_milliseconds`: `pg_net` gives up after 2 seconds by default, and the `202` can take
+In a trigger, make the function `security definer`, or the roles that insert rows cannot read
+Vault. Set `timeout_milliseconds`: `pg_net` gives up after 2 seconds by default, and the `202` can take
 longer than that. Errors sent straight away land in `net._http_response`, not at your callback. If
 `callback_url` is a Supabase Edge Function, turn off its JWT check and check `X-API-Key` instead.
