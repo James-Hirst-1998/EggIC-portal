@@ -11,7 +11,9 @@ that repo produces.
 public/          the frontend — index.html, about.html, test.html, assets/
 public/js/       ES modules for test.html; Supabase calls only in services/
 api/             Vercel serverless functions (the browser never sees the Modal key)
-modal/           app.py (GPU inference + storage) and inference.py (preprocessing)
+modal/           app.py (GPU inference + storage), inference.py (preprocessing) and api.py
+                 (the outside API, tests in test_api.py)
+docs/            api.md and openapi.yaml: the outside API, written to be sent to its caller
 supabase/        migrations/ — the database, buckets and access rules
 scripts/         one-off jobs against Supabase: import, staff-test setup, testers
 local/server.py  development server; stands in for Vercel
@@ -45,9 +47,15 @@ Once only, before the first deploy that stores to Supabase:
 modal secret create eggic-supabase SUPABASE_URL=https://<project-ref>.supabase.co SUPABASE_SECRET_KEY=sb_secret_...
 ```
 
+and, for the outside API's one key:
+
+```bash
+modal secret create eggic-client-key EGGIC_CLIENT_KEY=...
+```
+
 Requires `EggIC/` checked out as a sibling directory: the image imports the model
 definition from `EggIC/eggic-fgvc/src`, so the served network cannot drift from the
-weights that produced it. Prints the two endpoint URLs.
+weights that produced it. Prints the three endpoint URLs.
 
 **2. Vercel** — set three environment variables in the project:
 
@@ -169,6 +177,19 @@ an empty list.
 whole photo has `box`, `outline` and `mask_path` null. A case the model is sure is not an
 egg case is left out. Fractions, not pixels, so they fit the photo at any size.
 
+## The outside API
+
+`POST /v1/identify` on the `api` function, for the Shark Trust's own database: it takes a
+signed link and their ids, and answers directly or posts the answer to their `callback_url`.
+`docs/api.md` is the contract. Change it, `openapi.yaml` and `test_api.py` together. It runs
+on a CPU, so it replies within a database trigger's timeout and a bad key or photo never wakes
+the GPU. It has its own key, stores nothing, and has no rate limit: there is one caller,
+sending a few hundred photos a month.
+
+```bash
+python -m pytest modal/test_api.py
+```
+
 ## What gets stored
 
 Everything is in one Supabase project; `supabase/migrations/` is the whole schema.
@@ -263,8 +284,8 @@ Logins are Supabase email + password, created by `scripts/add_tester.py` with
 `app_metadata.tester` set. Only the secret key can set that flag, and every policy
 checks it, so an account made any other way sees nothing.
 
-The Modal endpoints are public URLs, so both check a shared key (`key` in the request
-body) held in the `eggic-api-key` Modal secret and in the Vercel environment. That
+The website's two Modal endpoints are public URLs, so both check a shared key (`key` in the
+request body) held in the `eggic-api-key` Modal secret and in the Vercel environment. That
 stops casual traffic; it is not a serious access-control system, which is
 proportionate for a demo that will be torn down.
 
