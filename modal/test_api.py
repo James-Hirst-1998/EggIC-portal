@@ -1,6 +1,8 @@
 """The outside contract (docs/api.md), without Modal: python -m pytest modal/test_api.py"""
 
 import io
+import re
+from pathlib import Path
 
 import httpx
 import pytest
@@ -138,3 +140,10 @@ def test_callback(served, monkeypatch):
         raise RuntimeError("secret detail")
     api.deliver(ids, "https://y.test/in", KEY, boom, waits=())
     assert posts[2][0] == {**ids, **api.FAILED.body()}
+
+
+def test_the_released_model_version_is_written_down():
+    root = Path(__file__).resolve().parents[1]
+    release = re.search(r'^MODEL_RELEASE = "(.+)"$', (root / "modal/app.py").read_text(), re.M)[1]
+    rows = re.findall(r"^\| (\d+\.\d+) \|", (root / "docs/model-versions.md").read_text(), re.M)
+    assert rows[0] == release

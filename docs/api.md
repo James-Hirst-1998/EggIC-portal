@@ -91,7 +91,7 @@ to start; a callback still arrives, and a direct request gets a `504`.
       "scores": {"BlondeRay": 0.9635, "Nursehound": 0.0074, "RareSpecies": 0.0045}
     }
   ],
-  "model": {"version": "s2_dinov2+s2_dinov3", "threshold": 0.95}
+  "model": {"version": "1.0", "threshold": 0.95}
 }
 ```
 
@@ -110,7 +110,14 @@ to start; a callback still arrives, and a direct request gets a `504`.
 | `cases[].box` | `[x0, y0, x1, y1]` as fractions of the photo's width and height, with the photo the right way up. Null when the species was read from the whole photo |
 | `cases[].outline` | the edge of the egg case, as polygons of `[x, y]` points in the same fractions, or null |
 | `cases[].scores` | the confidence for every species key |
-| `model` | the model version, and the confidence at which a case counts as confident |
+| `model` | the model version (see below), and the confidence at which a case counts as confident |
+
+### Model versions
+
+`model.version` goes up whenever the model is improved. Nothing in your code needs to change:
+the address, the fields and the species keys stay the same, though the same photo may get a
+different answer. Store it beside each answer, so you know which model gave it. Treat it as
+text.
 
 ### Outcomes
 

@@ -13,7 +13,8 @@ public/js/       ES modules for test.html; Supabase calls only in services/
 api/             Vercel serverless functions (the browser never sees the Modal key)
 modal/           app.py (GPU inference + storage), inference.py (preprocessing) and api.py
                  (the outside API, tests in test_api.py)
-docs/            api.md and openapi.yaml: the outside API, written to be sent to its caller
+docs/            api.md and openapi.yaml: the outside API, written to be sent to its caller;
+                 model-versions.md: what each model version changed
 supabase/        migrations/ — the database, buckets and access rules
 scripts/         one-off jobs against Supabase: import, staff-test setup, testers
 local/server.py  development server; stands in for Vercel
@@ -112,6 +113,19 @@ training. The averaged arm's most confident mistake is 93.7%, so 0.95 is the low
 line; it was chosen on this same sample. See `CLAUDE.md` for the goal those numbers are
 judged against.
 
+### Releasing a new model version
+
+The API stays the same and the model under it changes:
+
+1. Put the new files on the volume, or swap the arms (below). Keep a copy of any file you
+   overwrite: `modal app rollback eggic` brings back the code, not the files.
+2. Raise `MODEL_RELEASE` in `modal/app.py`: 1.1 for a new rule or line, 2.0 for newly trained
+   weights. Add its row to `docs/model-versions.md`.
+3. `python -m pytest modal/test_api.py`, then deploy.
+
+The number is `model.version` in the outside API, and stored submissions record it before the
+arm that answered (`1.0 ensemble`; rows from before 1.0 have the arm alone).
+
 ### Swapping the model
 
 ```bash
@@ -152,7 +166,7 @@ modal volume put eggic-models meta.json segment/meta.json   # {"fill_target": 0.
 ```
 
 Old versions stay on the volume, so rollback is one redeploy. Every stored
-submission records the `model_version` that served it, which is what makes two
+submission records the version that served it, which is what makes two
 models comparable on the same real photographs.
 
 ## What the API returns

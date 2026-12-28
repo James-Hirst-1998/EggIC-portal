@@ -43,6 +43,9 @@ HERE = Path(__file__).resolve().parent
 # picks which to run. Two ViT-L at fp16 fit a T4 with room to spare.
 MODEL_VERSIONS = [v.strip() for v in
                   os.environ.get("MODEL_VERSIONS", "s2_dinov2,s2_dinov3").split(",") if v.strip()]
+# What the outside API reports and each stored photo records. Raise it with every deploy that
+# can change an answer, and add its row to docs/model-versions.md (test_api.py checks).
+MODEL_RELEASE = "1.0"
 CONFIDENT_AT = 0.95  # clear of the worst mistake seen on the held-out photos (93.7%)
 MAX_CASES = 8  # more than this in one photo: "too_many", and nothing goes to the classifier
 SAM_CKPT = "sam_vit_h_4b8939.pth"
@@ -264,7 +267,7 @@ class Model:
             "created_at": now.isoformat(),
             "image_path": f"{folder}/{sid}.jpg",
             "filename": filename,
-            "model_version": result["model_version"],
+            "model_version": f"{MODEL_RELEASE} {result['model_version']}",
             "threshold": CONFIDENT_AT,
             "latency_ms": result["latency_ms"],
             "segment_status": result["segmenter"]["status"],
@@ -326,7 +329,7 @@ class Model:
 
         primary = "ensemble" if len(self.versions) > 1 else self.versions[0]
         result, _ = self._run(raw, load_rgb(io.BytesIO(raw)), self.versions, primary)
-        return {**result, "model_version": "+".join(self.versions)}
+        return {**result, "model_version": MODEL_RELEASE}
 
     def _run(self, raw: bytes, image, wanted: list, primary: str, segment: bool = True):
         """Segment, name each egg case, and return the reply with the cases' masks."""

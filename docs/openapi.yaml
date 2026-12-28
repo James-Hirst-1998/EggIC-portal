@@ -104,7 +104,7 @@ components:
           type: object
           required: [version, threshold]
           properties:
-            version: {type: string}
+            version: {type: string, example: '1.0', description: 'Goes up when the model is improved. The shape of the reply does not change.'}
             threshold: {type: number, description: 'A case at or above this is confident.'}
     Species:
       type: object
