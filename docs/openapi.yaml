@@ -12,8 +12,9 @@ paths:
     post:
       summary: Identify the egg cases in one photo
       description: >
-        Without `callback_url` the answer is in the reply. With it, the reply is a 202 and the
-        same answer is posted to that URL when it is ready.
+        Send `callback_url` with every photo: the reply is a 202 and the answer is posted to that
+        URL when it is ready. Without it the connection stays open and the answer is the reply,
+        which is meant for testing.
       requestBody:
         required: true
         content:

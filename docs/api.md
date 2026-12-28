@@ -27,32 +27,33 @@ Keep the key on a server or in a database secret, never in an app or a web page.
 | `file_id` | required | string or whole number, returned exactly as sent |
 | `sighting_id` | required | string or whole number, returned exactly as sent |
 | `image_url` | required | an https link to one JPEG, PNG or WebP of at most 30 MB. Redirects are not followed. It is fetched as soon as the request arrives, so a signed link only needs to last a few minutes |
-| `callback_url` | optional | an https endpoint of yours to post the answer to |
+| `callback_url` | recommended | an https endpoint of yours that the answer is posted to. Leave it out only for testing |
 
 One photo per request. Photos are not stored.
 
-## Two ways to get the answer
+## Getting the answer
 
-**With `callback_url`** (best for a database trigger). The API checks the key, fetches the
-photo and replies `202` within a few seconds:
+The model takes 5 to 25 seconds a photo, and it sleeps when it is not in use, so the first photo
+after a quiet spell takes about a minute, occasionally longer. That is too long to hold a
+database request open, so send a `callback_url` with every photo:
 
-```json
-{"file_id": 12345, "sighting_id": "125117", "outcome": "accepted"}
-```
+1. You send the photo. The API checks the key, fetches the photo and replies `202` within a few
+   seconds:
 
-When the answer is ready it is posted to your `callback_url`, with the same key in the
-`X-API-Key` header so you can check it came from here. Reply with any 2xx status. Anything
-else is retried up to three more times over about three minutes, so the same answer can
-arrive twice: upsert on `file_id`. If the model fails, the callback has an `error` in place of
-the answer.
+   ```json
+   {"file_id": 12345, "sighting_id": "125117", "outcome": "accepted"}
+   ```
 
-**Without it**, the connection stays open and the answer is the reply. Set your timeout to at
-least 150 seconds.
+2. When the answer is ready, it is posted to your `callback_url` as JSON, with the same key in
+   the `X-API-Key` header so you can check it came from here.
+3. You save it and reply with any 2xx status. Anything else is retried up to three more times
+   over about three minutes, so the same answer can arrive twice: upsert on `file_id`.
 
-**How long it takes.** The model sleeps when it is not in use. The first photo after a quiet
-spell usually takes about a minute, and then 5 to 25 seconds each, with full-size photos the
-slowest. Occasionally it takes longer
-to start; a callback still arrives, and a direct request gets a `504`.
+If the model fails, the callback has an `error` in place of the answer.
+
+**For testing**, leave `callback_url` out. The connection stays open and the answer is the reply,
+which is the quickest way to try a photo from the command line. Set your timeout to at least 150
+seconds. If the model is slow to start you get a `504`.
 
 ## The answer
 
@@ -116,8 +117,7 @@ to start; a callback still arrives, and a direct request gets a `504`.
 
 `model.version` goes up whenever the model is improved. Nothing in your code needs to change:
 the address, the fields and the species keys stay the same, though the same photo may get a
-different answer. Store it beside each answer, so you know which model gave it. Treat it as
-text.
+different answer. Treat it as text.
 
 ### Outcomes
 
@@ -148,6 +148,14 @@ or fewer per photo."
 | `UndulateRay` | Undulate Ray | Raja undulata |
 | `RareSpecies` | Rare species | Starry, Blue or White Skate, or Blackmouth Catshark. Send to an expert |
 | `NoEggCase` | Not an egg case | only appears as a best guess, never confident |
+
+## Storing the answer
+
+Keep the whole JSON as it arrives, in a `jsonb` column with one row per `file_id`, and copy out
+the fields you want to show or search, such as `outcome`, `count`, `species` and
+`model.version`. The raw copy means nothing is lost if you want another field later, and the
+version tells you which model gave each answer. Keep these apart from the confirmed
+identifications, so the two can be compared.
 
 ## What the confidence means
 
@@ -181,6 +189,9 @@ Every error has the same shape. `code` will not change; `message` might.
 With a `callback_url`, every error except the last two comes back straight away.
 
 ## Examples
+
+The first three wait for the answer, which is handy for testing. The last one, for Supabase, uses
+`callback_url` and is the one to build on.
 
 **curl**
 
