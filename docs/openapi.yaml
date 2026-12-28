@@ -1,0 +1,154 @@
+openapi: 3.1.0
+info:
+  title: Egg case identification API
+  version: 1.0.0
+  description: Send a link to a photo and get back each shark or skate egg case in it, with a species and a confidence.
+servers:
+  - url: https://james-hirst-1998--eggic-api.modal.run
+security:
+  - apiKey: []
+paths:
+  /v1/identify:
+    post:
+      summary: Identify the egg cases in one photo
+      description: >
+        Without `callback_url` the answer is in the reply. With it, the reply is a 202 and the
+        same answer is posted to that URL when it is ready.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Request'}
+      responses:
+        '200':
+          description: The photo was processed. Read `outcome` first.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Answer'}
+        '202':
+          description: The photo was fetched and accepted. The answer goes to `callback_url`.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Accepted'}
+        '400': {$ref: '#/components/responses/Error'}
+        '401': {$ref: '#/components/responses/Error'}
+        '413': {$ref: '#/components/responses/Error'}
+        '415': {$ref: '#/components/responses/Error'}
+        '422': {$ref: '#/components/responses/Error'}
+        '500': {$ref: '#/components/responses/Error'}
+        '504': {$ref: '#/components/responses/Error'}
+      callbacks:
+        answer:
+          '{$request.body#/callback_url}':
+            post:
+              summary: The answer, sent with the same X-API-Key header
+              requestBody:
+                content:
+                  application/json:
+                    schema:
+                      oneOf:
+                        - {$ref: '#/components/schemas/Answer'}
+                        - {$ref: '#/components/schemas/Error'}
+              responses:
+                2XX: {description: Received. Anything else is retried up to three more times.}
+components:
+  securitySchemes:
+    apiKey: {type: apiKey, in: header, name: X-API-Key}
+  responses:
+    Error:
+      description: The request failed.
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+  schemas:
+    Id:
+      type: [integer, string]
+      description: Returned exactly as sent.
+    SpeciesKey:
+      type: string
+      enum: [BlondeRay, CuckooRay, FlapperSkate, Nursehound, SmallEyedRay, SmallSpottedCatshark,
+             SpottedRay, ThornbackRay, UndulateRay, RareSpecies, NoEggCase]
+    Request:
+      type: object
+      required: [file_id, sighting_id, image_url]
+      properties:
+        file_id: {$ref: '#/components/schemas/Id'}
+        sighting_id: {$ref: '#/components/schemas/Id'}
+        image_url:
+          type: string
+          format: uri
+          description: An https link to a JPEG, PNG or WebP of at most 30 MB.
+        callback_url:
+          type: string
+          format: uri
+          description: An https endpoint to post the answer to.
+    Accepted:
+      type: object
+      required: [file_id, sighting_id, outcome]
+      properties:
+        file_id: {$ref: '#/components/schemas/Id'}
+        sighting_id: {$ref: '#/components/schemas/Id'}
+        outcome: {const: accepted}
+    Answer:
+      type: object
+      required: [file_id, sighting_id, outcome, advice, count, species, cases, model]
+      properties:
+        file_id: {$ref: '#/components/schemas/Id'}
+        sighting_id: {$ref: '#/components/schemas/Id'}
+        outcome: {enum: [ok, unsure, too_many, no_egg_case]}
+        advice: {type: [string, 'null'], description: 'What to tell the user. Null when outcome is ok.'}
+        count: {type: [integer, 'null'], description: Egg cases in the photo. Null when it could not be counted.}
+        species: {type: array, items: {$ref: '#/components/schemas/Species'}}
+        cases: {type: array, items: {$ref: '#/components/schemas/Case'}}
+        model:
+          type: object
+          required: [version, threshold]
+          properties:
+            version: {type: string, example: '1.0', description: 'Goes up when the model is improved. The shape of the reply does not change.'}
+            threshold: {type: number, description: 'A case at or above this is confident.'}
+    Species:
+      type: object
+      required: [species, name, latin, count, confidence, confident]
+      properties:
+        species: {$ref: '#/components/schemas/SpeciesKey'}
+        name: {type: string}
+        latin: {type: string}
+        count: {type: [integer, 'null']}
+        confidence: {type: number, description: The lowest confidence among its cases.}
+        confident: {type: boolean, description: True only when every case of this species is confident.}
+    Case:
+      type: object
+      required: [n, species, name, latin, confidence, confident, box, outline, scores]
+      properties:
+        n: {type: integer, description: '1, 2, ... from the top of the photo down.'}
+        species: {$ref: '#/components/schemas/SpeciesKey'}
+        name: {type: string}
+        latin: {type: string}
+        confidence: {type: number, minimum: 0, maximum: 1}
+        confident: {type: boolean}
+        box:
+          type: [array, 'null']
+          description: x0, y0, x1, y1 as fractions of the upright photo.
+          items: {type: number}
+        outline:
+          type: [array, 'null']
+          description: One or more polygons, each a list of x, y points in the same fractions.
+          items: {type: array, items: {type: array, items: {type: number}}}
+        scores:
+          type: object
+          description: The confidence for every species key.
+          additionalProperties: {type: number}
+    Error:
+      type: object
+      required: [error]
+      properties:
+        file_id: {type: [integer, string, 'null'], description: As sent, null if it was missing. Absent on 401, 404 and 405.}
+        sighting_id: {type: [integer, string, 'null'], description: As file_id.}
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              enum: [invalid_request, unauthorized, not_found, method_not_allowed, image_too_large,
+                     unsupported_image, image_unavailable, internal_error, timeout]
+            message: {type: string}

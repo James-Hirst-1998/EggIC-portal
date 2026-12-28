@@ -43,6 +43,9 @@ HERE = Path(__file__).resolve().parent
 # picks which to run. Two ViT-L at fp16 fit a T4 with room to spare.
 MODEL_VERSIONS = [v.strip() for v in
                   os.environ.get("MODEL_VERSIONS", "s2_dinov2,s2_dinov3").split(",") if v.strip()]
+# What the outside API reports and each stored photo records. Raise it with every deploy that
+# can change an answer, and add its row to docs/model-versions.md (test_api.py checks).
+MODEL_RELEASE = "1.0"
 CONFIDENT_AT = 0.95  # clear of the worst mistake seen on the held-out photos (93.7%)
 MAX_CASES = 8  # more than this in one photo: "too_many", and nothing goes to the classifier
 SAM_CKPT = "sam_vit_h_4b8939.pth"
@@ -264,7 +267,7 @@ class Model:
             "created_at": now.isoformat(),
             "image_path": f"{folder}/{sid}.jpg",
             "filename": filename,
-            "model_version": result["model_version"],
+            "model_version": f"{MODEL_RELEASE} {result['model_version']}",
             "threshold": CONFIDENT_AT,
             "latency_ms": result["latency_ms"],
             "segment_status": result["segmenter"]["status"],
@@ -313,8 +316,25 @@ class Model:
         if primary not in (["ensemble"] if len(wanted) > 1 else []) + wanted:
             raise HTTPException(status_code=400, detail=f"primary {primary!r} was not run")
 
+        result, masks = self._run(raw, image, wanted, primary, req.get("segment", True))
+        # Off for local runs; the deployed site turns it on.
+        if req.get("store"):
+            result["id"] = self._store(raw, req.get("filename"), result, masks)
+        return result
+
+    @modal.method()
+    def identify(self, raw: bytes) -> dict:
+        """The outside API's call: every arm, averaged, and nothing stored."""
+        from inference import load_rgb
+
+        primary = "ensemble" if len(self.versions) > 1 else self.versions[0]
+        result, _ = self._run(raw, load_rgb(io.BytesIO(raw)), self.versions, primary)
+        return {**result, "model_version": MODEL_RELEASE}
+
+    def _run(self, raw: bytes, image, wanted: list, primary: str, segment: bool = True):
+        """Segment, name each egg case, and return the reply with the cases' masks."""
         t0 = time.time()
-        seg = (self._segment(raw) if req.get("segment", True)
+        seg = (self._segment(raw) if segment
                else {"status": "skipped", "seconds": 0.0, "found": []})
         found = seg["found"]
         if seg["status"] == "too_many":
@@ -347,10 +367,7 @@ class Model:
             "no_egg_case": none[0]["confidence"] if none and not cases else None,
             "cases": [{k: c[k] for k in CASE_FIELDS} for c in cases],
         }
-        # Off for local runs; the deployed site turns it on.
-        if req.get("store"):
-            result["id"] = self._store(raw, req.get("filename"), result, masks)
-        return result
+        return result, masks
 
     def _answer(self, image, wanted: list, primary: str) -> dict:
         """One egg case's answer, with every class's score and each arm's call."""
@@ -444,3 +461,40 @@ def feedback(req: dict):
     if not rows:
         raise HTTPException(status_code=404, detail=f"no case {n} in submission {sid}")
     return {"stored": True, "id": sid, "n": n}
+
+
+# The outside API (docs/api.md). On a CPU, so it answers a database trigger in seconds and
+# turns away a bad key or photo without waking the GPU. The caller has its own key.
+client_key = modal.Secret.from_name("eggic-client-key")
+api_image = (
+    modal.Image.debian_slim(python_version="3.11")
+    .pip_install("fastapi[standard]==0.115.12", "pillow==10.4.0")
+)
+if modal.is_local():
+    api_image = api_image.add_local_file(HERE / "api.py", remote_path="/root/api.py")
+
+
+@app.function(image=api_image, secrets=[client_key], timeout=150)
+@modal.concurrent(max_inputs=20)
+@modal.asgi_app()
+def api():
+    from api import ApiError, create_app
+
+    def identify(raw: bytes) -> dict:
+        call = Model().identify.spawn(raw)
+        try:
+            return call.get(timeout=115)  # Modal redirects any request at 150 s
+        except (TimeoutError, modal.exception.TimeoutError) as exc:
+            call.cancel()
+            raise ApiError(504, "timeout", "The model took too long to start. Try again, "
+                                           "or send a callback_url.") from exc
+
+    return create_app(os.environ["EGGIC_CLIENT_KEY"], identify, deliver.spawn)
+
+
+# An hour, because a GPU has taken 27 minutes to arrive and waiting on a CPU is cheap.
+@app.function(image=api_image, secrets=[client_key], timeout=3600)
+def deliver(raw: bytes, ids: dict, callback_url: str):
+    from api import deliver as run
+
+    run(ids, callback_url, os.environ["EGGIC_CLIENT_KEY"], lambda: Model().identify.remote(raw))

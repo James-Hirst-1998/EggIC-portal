@@ -11,7 +11,10 @@ that repo produces.
 public/          the frontend — index.html, about.html, test.html, assets/
 public/js/       ES modules for test.html; Supabase calls only in services/
 api/             Vercel serverless functions (the browser never sees the Modal key)
-modal/           app.py (GPU inference + storage) and inference.py (preprocessing)
+modal/           app.py (GPU inference + storage), inference.py (preprocessing) and api.py
+                 (the outside API, tests in test_api.py)
+docs/            api.md and openapi.yaml: the outside API, written to be sent to its caller;
+                 model-versions.md: what each model version changed
 supabase/        migrations/ — the database, buckets and access rules
 scripts/         one-off jobs against Supabase: import, staff-test setup, testers
 local/server.py  development server; stands in for Vercel
@@ -45,9 +48,15 @@ Once only, before the first deploy that stores to Supabase:
 modal secret create eggic-supabase SUPABASE_URL=https://<project-ref>.supabase.co SUPABASE_SECRET_KEY=sb_secret_...
 ```
 
+and, for the outside API's one key:
+
+```bash
+modal secret create eggic-client-key EGGIC_CLIENT_KEY=...
+```
+
 Requires `EggIC/` checked out as a sibling directory: the image imports the model
 definition from `EggIC/eggic-fgvc/src`, so the served network cannot drift from the
-weights that produced it. Prints the two endpoint URLs.
+weights that produced it. Prints the three endpoint URLs.
 
 **2. Vercel** — set three environment variables in the project:
 
@@ -104,6 +113,19 @@ training. The averaged arm's most confident mistake is 93.7%, so 0.95 is the low
 line; it was chosen on this same sample. See `CLAUDE.md` for the goal those numbers are
 judged against.
 
+### Releasing a new model version
+
+The API stays the same and the model under it changes:
+
+1. Put the new files on the volume, or swap the arms (below). Keep a copy of any file you
+   overwrite: `modal app rollback eggic` brings back the code, not the files.
+2. Raise `MODEL_RELEASE` in `modal/app.py`: 1.1 for a new rule or line, 2.0 for newly trained
+   weights. Add its row to `docs/model-versions.md`.
+3. `python -m pytest modal/test_api.py`, then deploy.
+
+The number is `model.version` in the outside API, and stored submissions record it before the
+arm that answered (`1.0 ensemble`; rows from before 1.0 have the arm alone).
+
 ### Swapping the model
 
 ```bash
@@ -144,7 +166,7 @@ modal volume put eggic-models meta.json segment/meta.json   # {"fill_target": 0.
 ```
 
 Old versions stay on the volume, so rollback is one redeploy. Every stored
-submission records the `model_version` that served it, which is what makes two
+submission records the version that served it, which is what makes two
 models comparable on the same real photographs.
 
 ## What the API returns
@@ -179,6 +201,19 @@ an empty list.
 `ranked` holds all eleven classes on the shown scale, best first. A case named from the
 whole photo has `box`, `outline` and `mask_path` null. A case the model is sure is not an
 egg case is left out. Fractions, not pixels, so they fit the photo at any size.
+
+## The outside API
+
+`POST /v1/identify` on the `api` function, for the Shark Trust's own database: it takes a
+signed link and their ids, and answers directly or posts the answer to their `callback_url`.
+`docs/api.md` is the contract. Change it, `openapi.yaml` and `test_api.py` together. It runs
+on a CPU, so it replies within a database trigger's timeout and a bad key or photo never wakes
+the GPU. It has its own key, stores nothing, and has no rate limit: there is one caller,
+sending a few hundred photos a month.
+
+```bash
+python -m pytest modal/test_api.py
+```
 
 ## What gets stored
 
@@ -274,8 +309,8 @@ Logins are Supabase email + password, created by `scripts/add_tester.py` with
 `app_metadata.tester` set. Only the secret key can set that flag, and every policy
 checks it, so an account made any other way sees nothing.
 
-The Modal endpoints are public URLs, so both check a shared key (`key` in the request
-body) held in the `eggic-api-key` Modal secret and in the Vercel environment. That
+The website's two Modal endpoints are public URLs, so both check a shared key (`key` in the
+request body) held in the `eggic-api-key` Modal secret and in the Vercel environment. That
 stops casual traffic; it is not a serious access-control system, which is
 proportionate for a demo that will be torn down.
 
