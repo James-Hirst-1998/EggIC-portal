@@ -97,9 +97,9 @@ if modal.is_local():
             "Set EGGIC_SRC to a checkout with the DINOv3 backbone."
         )
     multispecies = fgvc_src.parents[1] / "multispecies"
-    if not (multispecies / "segment.py").is_file():
-        raise RuntimeError(f"Cannot find the segmenter at {multispecies}: pull EggIC "
-                           "(merged 2026-11-06) or point EGGIC_SRC at a checkout that has it.")
+    if not (multispecies / "trust.py").is_file():
+        raise RuntimeError(f"Cannot find the segmenter's trust rule at {multispecies}: pull EggIC "
+                           "(log AL, 2026-12-28) or point EGGIC_SRC at a checkout that has it.")
     image = (
         image
         .add_local_dir(fgvc_src, remote_path="/root/fgvc_src")
@@ -190,12 +190,13 @@ class Model:
                                    if ens.is_file() else 1.0)
 
     def _load_segmenter(self):
-        """SAM proposes masks, the keep head keeps whole egg cases (EggIC log AE/AF).
+        """SAM proposes masks, the keep head keeps whole egg cases (EggIC log AE/AF), and
+        the trust score says whether to believe the count (log AL).
 
-        The head and the crop fill are copied from the eggic-multispecies Volume to
-        ``/models/segment`` so a retrain there cannot change what is served.
+        All three files are copies in ``/models/segment``, so a retrain in EggIC cannot
+        change what is served. The trust file fits one keep head and refuses any other.
         """
-        from multispecies import keep, segment
+        from multispecies import keep, segment, trust
         from segment_anything import SamAutomaticMaskGenerator, sam_model_registry
 
         t0 = time.time()
@@ -203,23 +204,26 @@ class Model:
         self.sam = SamAutomaticMaskGenerator(sam, **segment.PARAMS.amg_kwargs())
         self.keep_backbone = keep.Backbone(device="cuda")
         self.keep_head = keep.load_head("/models/segment/keep_head.npz")
+        self.trust = trust.load("/models/segment/trust.npz", self.keep_head)
+        if trust.SERVE.max_cases != MAX_CASES:
+            raise RuntimeError(f"EggIC stops at {trust.SERVE.max_cases} cases, not {MAX_CASES}")
         self.fill = json.loads(Path("/models/segment/meta.json").read_text())["fill_target"]
         print(f"loaded segmenter in {time.time() - t0:.1f}s (fill {self.fill})")
 
     def _segment(self, raw: bytes) -> dict:
         """The segmenter's verdict and, when it is clean, each egg case's box and mask.
 
-        Only "ok" is trusted. More than ``MAX_CASES`` is "too_many" here even when the
-        segmenter (which stops at 10) kept them all. Cases come top to bottom.
+        Only "ok" is trusted. Cases come top to bottom.
         """
         from multispecies import crops, segment
 
         t0 = time.time()
         img = segment.prepare(raw)
-        seg = segment.segment(img, self.sam, self.keep_backbone, self.keep_head, self.fill)
-        status = "too_many" if seg["status"] == "ok" and seg["count"] > MAX_CASES else seg["status"]
-        out = {"status": status, "found": []}
-        if status == "ok":
+        seg = segment.segment(img, self.sam, self.keep_backbone, self.keep_head, self.fill,
+                              trusted=self.trust)
+        print(f"segmented: {seg['status']}, {seg['count']} kept, trust {seg['trust']}")
+        out = {"status": seg["status"], "found": []}
+        if seg["status"] == "ok":
             shape = tuple(seg["size"])
             h, w = shape
             masks = [segment.unrle(c["mask"], shape) for c in seg["cases"]]
